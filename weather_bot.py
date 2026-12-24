@@ -5,9 +5,9 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-# =====================================
+# ==========================================
 # CONFIGURATION
-# =====================================
+# ==========================================
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
@@ -18,6 +18,7 @@ LONGITUDE = 19.0584
 
 TIMEZONE = ZoneInfo("Europe/Warsaw")
 
+# Minimum probability for notification
 MIN_PROBABILITY = 20
 
 # Weather codes for wet conditions
@@ -57,12 +58,15 @@ WEATHER_NAMES = {
     99: "Severe thunderstorm with hail"
 }
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
 
 
-# =====================================
-# TELEGRAM MESSAGE
-# =====================================
+# ==========================================
+# TELEGRAM
+# ==========================================
 
 def send_telegram(message):
 
@@ -74,7 +78,7 @@ def send_telegram(message):
             "chat_id": CHAT_ID,
             "text": message
         },
-        timeout=20
+        timeout=30
     )
 
     response.raise_for_status()
@@ -84,14 +88,14 @@ def send_telegram(message):
     if not result.get("ok"):
         raise RuntimeError("Telegram message failed")
 
-    logging.info("Telegram message sent")
+    logging.info("Telegram notification sent")
 
 
-# =====================================
-# WEATHER CHECK
-# =====================================
+# ==========================================
+# GET WEATHER FORECAST
+# ==========================================
 
-def check_weather():
+def get_forecast():
 
     tomorrow = (
         datetime.now(TIMEZONE).date()
@@ -160,61 +164,173 @@ def check_weather():
                 "snowfall": snowfall
             })
 
-    # =================================
-    # CREATE NOTIFICATION
-    # =================================
+    return tomorrow, wet_hours
+
+
+# ==========================================
+# GROUP CONSECUTIVE WET HOURS
+# ==========================================
+
+def group_wet_hours(wet_hours):
+
+    groups = []
+
+    for hour in wet_hours:
+
+        if not groups:
+
+            groups.append({
+                "start": hour["time"],
+                "end": hour["time"],
+                "weather": hour["weather"],
+                "probabilities": [hour["probability"]],
+                "precipitation": hour["precipitation"],
+                "snowfall": hour["snowfall"]
+            })
+
+            continue
+
+        previous = groups[-1]
+
+        previous_end = datetime.strptime(
+            previous["end"], "%H:%M"
+        )
+
+        current_time = datetime.strptime(
+            hour["time"], "%H:%M"
+        )
+
+        # Merge all consecutive wet hours,
+        # even if the precipitation type changes.
+        if current_time - previous_end == timedelta(hours=1):
+
+            previous["end"] = hour["time"]
+
+            previous["probabilities"].append(
+                hour["probability"]
+            )
+
+            previous["precipitation"] += hour["precipitation"]
+            previous["snowfall"] += hour["snowfall"]
+
+            if hour["weather"] not in previous["weather"].split(", "):
+                previous["weather"] += ", " + hour["weather"]
+
+        else:
+
+            groups.append({
+                "start": hour["time"],
+                "end": hour["time"],
+                "weather": hour["weather"],
+                "probabilities": [hour["probability"]],
+                "precipitation": hour["precipitation"],
+                "snowfall": hour["snowfall"]
+            })
+
+    return groups
+
+
+# ==========================================
+# CREATE TELEGRAM MESSAGE
+# ==========================================
+
+def create_message(date, wet_hours):
 
     if not wet_hours:
+        return None
 
-        logging.info("No wet weather expected tomorrow")
-        return
+    groups = group_wet_hours(wet_hours)
 
     message = (
         "🌧️ WET WEATHER ALERT!\n\n"
         f"📍 {CITY}\n"
-        f"📅 {tomorrow.strftime('%d.%m.%Y')}\n\n"
-        "Wet weather expected tomorrow:\n\n"
+        f"📅 {date.strftime('%d.%m.%Y')}\n\n"
+        "Expected wet weather:\n\n"
     )
 
-    for hour in wet_hours:
+    for group in groups:
+
+        start = group["start"]
+        end_dt = datetime.strptime(
+            group["end"], "%H:%M"
+        ) + timedelta(hours=1)
+
+        end = end_dt.strftime("%H:%M")
+
+        probability = max(group["probabilities"])
 
         message += (
-            f"🕒 {hour['time']}\n"
-            f"🌦️ {hour['weather']}\n"
-            f"☔ Probability: {hour['probability']}%\n"
-            f"💧 Precipitation: {hour['precipitation']} mm\n"
+            f"🕒 {start} – {end}\n"
+            f"🌦️ {group['weather']}\n"
+            f"☔ Max probability: {probability}%\n"
+            f"💧 Total precipitation: "
+            f"{group['precipitation']:.1f} mm\n"
         )
 
-        if hour["snowfall"] > 0:
-            message += f"❄️ Snowfall: {hour['snowfall']} cm\n"
+        if group["snowfall"] > 0:
+            message += (
+                f"❄️ Snowfall: "
+                f"{group['snowfall']:.1f} cm\n"
+            )
 
         message += "\n"
 
     message += "☂️ Remember your umbrella!"
 
-    send_telegram(message)
-
-    logging.info("Weather check completed")
+    return message
 
 
-# =====================================
-# MAIN
-# =====================================
+# ==========================================
+# MAIN WEATHER CHECK
+# ==========================================
+
+def check_weather():
+
+    logging.info("Checking tomorrow's weather...")
+
+    tomorrow, wet_hours = get_forecast()
+
+    if wet_hours:
+
+        message = create_message(
+            tomorrow,
+            wet_hours
+        )
+
+        send_telegram(message)
+
+        logging.info(
+            f"Found {len(wet_hours)} wet hours "
+            f"in {len(group_wet_hours(wet_hours))} periods"
+        )
+
+    else:
+
+        logging.info(
+            "No wet weather expected tomorrow."
+        )
+
+
+# ==========================================
+# RUN ONCE
+# ==========================================
 
 if __name__ == "__main__":
 
-    logging.info("Weather bot started")
-
     try:
+
         check_weather()
 
     except Exception as error:
 
-        logging.exception("Weather check failed")
+        logging.exception("Weather bot failed")
 
         try:
             send_telegram(
                 f"⚠️ Weather bot error:\n{error}"
             )
+
         except Exception:
-            logging.exception("Could not send error alert")
+            logging.exception(
+                "Could not send Telegram error message"
+            )
