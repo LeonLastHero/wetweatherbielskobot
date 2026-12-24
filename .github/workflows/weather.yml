@@ -2,7 +2,7 @@ name: Bielsko Weather Alert
 
 on:
   schedule:
-    - cron: '58 14 * * *'
+    - cron: '06 15 * * *'
       timezone: Europe/Warsaw
   workflow_dispatch:
 
