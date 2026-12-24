@@ -2,12 +2,10 @@
 name: Bielsko Weather Alert
 
 on:
-  push:
-    branches:
-      - main
   schedule:
-    - cron: '15 15 * * *'
+    - cron: '30 15 * * *'
       timezone: Europe/Warsaw
+
   workflow_dispatch:
 
 jobs:
@@ -28,4 +26,3 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
         run: python weather_bot.py
-
