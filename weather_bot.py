@@ -1,4 +1,3 @@
-
 import os
 import requests
 import logging
@@ -305,6 +304,11 @@ def check_weather():
         )
 
     else:
+
+        send_telegram(
+            f"☀️ No wet weather expected tomorrow "
+            f"({tomorrow.strftime('%d.%m.%Y')}) in {CITY}."
+        )
 
         logging.info(
             "No wet weather expected tomorrow."
